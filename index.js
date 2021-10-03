@@ -22,13 +22,23 @@ const pancakeRouter = new web3.eth.Contract(
 );
 
 // we need bakerySwap
-const bakeryFactory = new web3.eth.Contract(
+/* const bakeryFactory = new web3.eth.Contract(
     abis.bakeryFactory.bakeryFactory,
     addresses.bakery.factory
 );
 const bakeryRouter = new web3.eth.Contract(
     abis.bakeryRouter.bakeryRouter,
     addresses.bakery.router
+); */
+
+// use ApeSwap instead of bakerySwap
+const apeFactory = new web3.eth.Contract(
+    abis.apeFactory.apeFactory,
+    addresses.ape.factory
+);
+const apeRouter = new web3.eth.Contract(
+    abis.apeRouter.apeRouter,
+    addresses.ape.router
 );
 
 const WBNB = '0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c';
@@ -76,18 +86,18 @@ const init = async () => {
                 console.log(`pairAddress ${toTokens[j]}/${fromTokens[i]} is ${pairAddress}`);
                 const unit0 = await new BigNumber(amount);
                 const amount0 = await new BigNumber(unit0).shiftedBy(fromTokenDecimals[i]);
-                console.log(`Input amount of ${fromTokens[i]}: ${amount0.toString()}`);
+                console.log(`Input amount of ${fromTokens[i]}: ${unit0.toString()}`);
 
                 // The quote currency needs to be WBNB
                 let tokenIn, tokenOut;
                 if (fromToken[i] === WBNB) {
                     tokenIn = fromToken[i];
                     tokenOut = toToken[j];
-                }
-
-                if (toToken[j] === WBNB) {
+                } else if (toToken[j] === WBNB) {
                     tokenIn = toToken[j];
                     tokenOut = fromToken[i];
+                } else {
+                    return;
                 }
 
                 // The quote currency is not WBNB
@@ -102,23 +112,23 @@ const init = async () => {
                 console.log(`
                     Buying token at PancakeSwap DEX
                     =================
-                    tokenIn: ${unit0.toString()} ${tokenIn}
-                    tokenOut: ${unit1.toString()} ${tokenOut}
+                    tokenIn: ${unit0.toString()} ${fromTokens[i]}
+                    tokenOut: ${unit1.toString()} ${toTokens[j]}
                 `);
 
-                // call getAmountsOut in BakerySwap
-                const amounts2 = await bakeryRouter.methods.getAmountsOut(amount1, [tokenOut, tokenIn]).call();
+                // call getAmountsOut in ApeSwap
+                const amounts2 = await apeRouter.methods.getAmountsOut(amount1, [tokenOut, tokenIn]).call();
                 const unit2 = await new BigNumber(amounts2[1]).shiftedBy(-fromTokenDecimals[i]);
                 const amount2 = await new BigNumber(amounts2[1]);
                 console.log(`
-                    Buying back token at BakerySwap DEX
+                    Buying back token at ApeSwap DEX
                     =================
-                    tokenOut: ${unit1.toString()} ${tokenOut}
-                    tokenIn: ${unit2.toString()} ${tokenIn}
+                    tokenOut: ${unit1.toString()} ${toTokens[j]}
+                    tokenIn: ${unit2.toString()} ${fromTokens[i]}
                 `);
 
                 let profit = await new BigNumber(amount2).minus(amount0);
-                console.log(`Profit: ${profit.toString()}`);
+                let unit3  = await new BigNumber(unit2).minus(unit0);
 
                 if (profit > 0) {
                     const tx = flashswap.methods.startArbitrage(
@@ -128,35 +138,34 @@ const init = async () => {
                         amount1
                     );
 
-                    const [gasPrice, gasCost] = await Promise.all([
+                    /* const [gasPrice, gasCost] = await Promise.all([
                         web3.eth.getGasPrice(),
                         tx.estimateGas({from: admin}),
-                    ]);
+                    ]); */
 
-                    const txCost = web3.utils.toBN(gasCost) * web3.utils.toBN(gasPrice);
+                    let gasPrice = 5000000000; // 5Gwei
+                    let gasCost  = 510000;
+
+                    const txCost = await web3.utils.toBN(gasCost) * web3.utils.toBN(gasPrice);
                     profit = await new BigNumber(profit).minus(txCost);
 
                     if (profit > 0) {
-                        console.log(`
-                            Block # ${block.number}: Arbitrage opportunity found!
-                            Expected profit: ${profit}
-                        `);
+                        console.log(`Block # ${block.number}: Arbitrage opportunity found! Expected profit: ${profit}`);
                         const data = tx.encodeABI();
                         const txData = {
                             from: admin,
                             to: flashswap.options.address,
                             data,
                             gas: gasCost,
-                            gasPrice
+                            gasPrice: gasPrice,
                         };
                         const receipt = await web3.eth.sendTransaction(txData);
                         console.log(`Transaction hash: ${receipt.transactionHash}`);
+                    } else {
+                        console.log('Transaction cost did not cover profits');
                     }
                 } else {
-                    console.log(`
-                        Block # ${block.number}: Arbitrage opportunity not found!
-                        Expected profit: ${profit}
-                    `);
+                    console.log(`Block # ${block.number}: Arbitrage opportunity not found! Expected profit: ${profit}`);
                 }
             }
         }
